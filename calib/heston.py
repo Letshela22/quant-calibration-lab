@@ -50,26 +50,37 @@ def _chi_psi(k, a, b, c, d):
     return chi, psi
 
 
+def _cumulants(T, p: HestonParams, r=0.0, q=0.0):
+    """Mean and variance (first two cumulants) of log(S_T/S_0)."""
+    v0, kappa, theta, xi, rho = astuple(p)
+    e = np.exp(-kappa * T)
+    c1 = (r - q) * T + (1 - e) * (theta - v0) / (2 * kappa) - 0.5 * theta * T
+    c2 = (1 / (8 * kappa**3)) * (
+        xi * T * kappa * e * (v0 - theta) * (8 * kappa * rho - 4 * xi)
+        + kappa * rho * xi * (1 - e) * (16 * theta - 8 * v0)
+        + 2 * theta * kappa * T * (-4 * kappa * rho * xi + xi**2 + 4 * kappa**2)
+        + xi**2 * ((theta - 2 * v0) * e**2 + theta * (4 * e - 5) + 2 * v0)
+        + 8 * kappa**2 * (v0 - theta) * (1 - e))
+    return c1, c2
+
+
 def cos_price(S, K, T, p: HestonParams, r=0.0, q=0.0, call=True, N=512, L=20):
     """European option prices for a vector of strikes at one maturity by the COS method.
-    Prices the put (bounded payoff, numerically stable) and gets calls by put-call parity."""
+    Prices the put (bounded payoff, numerically stable) and gets calls by put-call parity.
+
+    Raise N for extreme parameters (e.g. xi above 1.5), where the density is sharply peaked."""
     K = np.atleast_1d(np.asarray(K, dtype=float))
-    v0, kappa, theta, xi, rho = astuple(p)
-    # Truncation range from the first two cumulants of log-return
-    c1 = (r - q) * T + (1 - np.exp(-kappa * T)) * (theta - v0) / (2 * kappa) - 0.5 * theta * T
-    c2 = (1 / (8 * kappa**3)) * (
-        xi * T * kappa * np.exp(-kappa * T) * (v0 - theta) * (8 * kappa * rho - 4 * xi)
-        + kappa * rho * xi * (1 - np.exp(-kappa * T)) * (16 * theta - 8 * v0)
-        + 2 * theta * kappa * T * (-4 * kappa * rho * xi + xi**2 + 4 * kappa**2)
-        + xi**2 * ((theta - 2 * v0) * np.exp(-2 * kappa * T) + theta * (6 * np.exp(-kappa * T) - 7) + 2 * v0)
-        + 8 * kappa**2 * (v0 - theta) * (1 - np.exp(-kappa * T)))
-    c2 = abs(c2)
-    a, b = c1 - L * np.sqrt(c2), c1 + L * np.sqrt(c2)
+    x = np.log(S / K)                          # shape (nK,)
+    # Truncation range for log(S_T/K) = x + log(S_T/S_0). It must be shifted by x, so take the
+    # widest range over the strikes; it must also contain 0, where the payoff has its kink.
+    c1, c2 = _cumulants(T, p, r, q)
+    width = L * np.sqrt(c2)
+    a = min(x.min() + c1 - width, -width)
+    b = max(x.max() + c1 + width, width)
 
     k = np.arange(N)
     u = k * np.pi / (b - a)
     phi = char_func(u, T, p, r, q)            # log(S_T/S_0)
-    x = np.log(S / K)                          # shape (nK,)
     chi, psi = _chi_psi(k, a, b, a, 0.0)
     Vk = 2.0 / (b - a) * (-chi + psi)          # put payoff coefficients (per unit strike)
     terms = (phi * Vk)[None, :] * np.exp(1j * np.outer(x - a, u))
@@ -82,13 +93,17 @@ def cos_price(S, K, T, p: HestonParams, r=0.0, q=0.0, call=True, N=512, L=20):
 
 
 def model_vols(S, quotes, p: HestonParams, r=0.0, q=0.0):
-    """Heston implied vols for a quotes table with columns T, K (out-of-the-money options used)."""
+    """Heston implied vols for a quotes table with columns T, K, from out-of-the-money options
+    (puts below the forward, calls above). nan where the option is worth too little to invert."""
     out = np.empty(len(quotes))
     for T in np.unique(quotes["T"]):
         m = quotes["T"].values == T
         Ks = quotes["K"].values[m]
-        prices = cos_price(S, Ks, T, p, r, q, call=True)
-        out[m] = [implied_vol(pr, S, k_, T, r, q, call=True) for pr, k_ in zip(prices, Ks)]
+        is_call = Ks >= S * np.exp((r - q) * T)
+        prices = np.where(is_call, cos_price(S, Ks, T, p, r, q, call=True),
+                          cos_price(S, Ks, T, p, r, q, call=False))
+        out[m] = [implied_vol(pr, S, k_, T, r, q, call=c) if pr > 1e-10 else np.nan
+                  for pr, k_, c in zip(prices, Ks, is_call)]
     return out
 
 
@@ -123,5 +138,8 @@ def calibrate(S, quotes, r=0.0, q=0.0, x0=None, vega_weighted=True, feller_penal
     if x0 is None:
         atm = ivs[np.argmin(np.abs(np.log(Ks / S)))]
         x0 = [atm**2, 2.0, atm**2, 0.5, -0.5]
-    res = least_squares(resid, x0, bounds=BOUNDS, method="trf", x_scale="jac", max_nfev=500)
+    # Dividing by a tiny wing vega magnifies rounding error, so the default finite-difference step
+    # (about 1e-8) gives a noisy Jacobian and a start-dependent stopping point. Use a larger step.
+    res = least_squares(resid, x0, bounds=BOUNDS, method="trf", x_scale="jac", max_nfev=500,
+                        diff_step=1e-5)
     return HestonParams(*res.x), res
