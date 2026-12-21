@@ -51,10 +51,14 @@ def main():
     for name in ("v0", "kappa", "theta", "xi", "rho"):
         t = f"   (true {getattr(true, name):.4f})" if true else ""
         lines.append(f"{name:>6}: {getattr(fit, name):8.4f}{t}")
+    n_ok = int(np.isfinite(err_bp).sum())
     lines += [f"Feller ratio 2*kappa*theta/xi^2: {fit.feller():.2f} "
               f"({'satisfied' if fit.feller() >= 1 else 'violated: variance can touch zero'})",
-              f"RMSE: {rmse:.1f} vol bp over {len(quotes)} quotes; max abs error {np.nanmax(np.abs(err_bp)):.1f} bp",
+              f"RMSE: {rmse:.1f} vol bp over {n_ok} of {len(quotes)} quotes; max abs error {np.nanmax(np.abs(err_bp)):.1f} bp",
               f"Optimiser: {res.nfev} function evaluations, status {res.status}"]
+    if true:
+        clean_bp = (quotes["model_iv"] - model_vols(S, quotes, true, r, q)) * 1e4
+        lines.append(f"RMSE against the noise-free surface: {np.sqrt(np.nanmean(clean_bp**2)):.1f} vol bp")
     report = "\n".join(lines)
     print(report)
     (ROOT / "results" / "heston_fit.txt").write_text(report + "\n")

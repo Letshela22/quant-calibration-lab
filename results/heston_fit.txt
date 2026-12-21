@@ -1,10 +1,11 @@
 Heston calibration
 ========================================
     v0:   0.0442   (true 0.0450)
- kappa:   2.0789   (true 2.0000)
+ kappa:   2.0785   (true 2.0000)
  theta:   0.0550   (true 0.0550)
     xi:   0.7085   (true 0.7000)
    rho:  -0.7564   (true -0.7500)
 Feller ratio 2*kappa*theta/xi^2: 0.46 (violated: variance can touch zero)
-RMSE: 25.2 vol bp over 55 quotes; max abs error 69.4 bp
-Optimiser: 18 function evaluations, status 3
+RMSE: 25.2 vol bp over 55 of 55 quotes; max abs error 69.5 bp
+Optimiser: 10 function evaluations, status 2
+RMSE against the noise-free surface: 12.8 vol bp
