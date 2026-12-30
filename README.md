@@ -1,10 +1,29 @@
 # Quant Calibration Lab
 
-A model calibration library in Python, built one asset class at a time: equity (Heston), interest
-rates (Hull-White 1F) and FX (SABR). Each model gets a pricer tested against an independent
-benchmark, a calibration routine, and a written note on where the model breaks.
+This Python library covers [Heston pricing and calibration](#heston-equity) and
+[SVI volatility surfaces](volatility_surface/). Both projects use synthetic equity
+option data and include benchmarks, reproducible tests and a discussion of model limitations.
+Hull-White 1F for interest rates and SABR for FX are next.
 
-**Status:** Heston is done. Hull-White and SABR are next.
+## Implied volatility surface calibration (SVI)
+
+Can a fitted surface recover a missing expiry? This experiment uses 119 simulated European
+index option quotes. Six smiles are fitted to 78 quotes. The remaining 41 test how accurately
+the surface reconstructs missing strikes and a full 135-day expiry.
+
+![Implied volatility surface and three smiles](volatility_surface/results/surface.png)
+
+| Test sample | Quotes | SVI RMSE (vol bp) | Linear interpolation RMSE (vol bp) |
+| --- | ---: | ---: | ---: |
+| Missing strikes | 24 | 10.90 | **6.68** |
+| Missing 135-day expiry | 17 | **5.29** | 6.14 |
+| All withheld quotes | 41 | 9.01 | **6.46** |
+
+SVI did better at the missing expiry. Linear interpolation did better overall.
+The four largest SVI errors occurred at 30 days. SQL and pandas identified the same
+13 withheld prices outside their bid–ask spreads.
+
+[Method and limitations](volatility_surface/README.md) · [Worked notebook](volatility_surface/walkthrough.ipynb) · [Quote exceptions](volatility_surface/results/exceptions.csv)
 
 ## Heston (equity)
 
@@ -59,7 +78,8 @@ calib/
   black_scholes.py   Black-Scholes-Merton price, vega, implied vol (Brent)
   heston.py          Heston characteristic function, COS pricer, calibration
 tests/
-  test_heston.py     9 tests (see below)
+  test_heston.py     9 Heston and Black-Scholes tests
+volatility_surface/  SVI calibration, synthetic quotes, notebook, validation and 15 tests
 scripts/
   heston_demo.py     calibrate to a surface, print a report, save the fit chart
 data/                synthetic surface written by the demo; put your own CSVs here
@@ -72,12 +92,19 @@ Python 3.10 or later.
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q                                  # 9 tests
+python -m pytest -q                                  # 24 tests across both projects
+python -m volatility_surface.run                     # SVI calibration and validation
 python scripts/heston_demo.py                        # synthetic surface
 python scripts/heston_demo.py data/my_surface.csv    # your own: columns T,K,iv (edit S, r, q in the script)
 ```
 
 ## Tests
+
+The [15 surface tests](volatility_surface/tests/test_surface.py) cover pricing, agreement with
+the existing Black-Scholes pricer, SVI recovery, holdout isolation, SQL reconciliation and
+finite-grid checks for calendar and butterfly arbitrage.
+
+### Black-Scholes and Heston
 
 | Test | What it checks |
 | --- | --- |
@@ -94,6 +121,7 @@ python scripts/heston_demo.py data/my_surface.csv    # your own: columns T,K,iv 
 ## Roadmap
 
 - [x] Black-Scholes pricer and implied vol
+- [x] [SVI calibration, interpolation and validation on withheld quotes](volatility_surface/)
 - [x] Heston: COS pricer, Lewis benchmark, calibration, fit plot
 - [ ] Heston on real data: calibrate across 20 dates and chart parameter stability
 - [x] Heston Monte Carlo check (Andersen QE) against the COS prices
